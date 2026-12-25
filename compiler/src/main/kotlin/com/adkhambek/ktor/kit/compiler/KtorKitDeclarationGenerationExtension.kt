@@ -25,19 +25,15 @@ import org.jetbrains.kotlin.fir.symbols.impl.FirNamedFunctionSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirRegularClassSymbol
 import org.jetbrains.kotlin.fir.types.constructClassLikeType
 import org.jetbrains.kotlin.name.CallableId
-import org.jetbrains.kotlin.name.ClassId
-import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.name.SpecialNames
 
 class KtorKitDeclarationGenerationExtension(session: FirSession) : FirDeclarationGenerationExtension(session) {
 
-    private val implName = Name.identifier("Impl")
     private val clientParamName = Name.identifier("client")
-    private val ktorClientClassId = ClassId(FqName("com.adkhambek.ktor.kit"), Name.identifier("KtorClient"))
 
     private val contributesApiPredicate =
-        LookupPredicate.BuilderContext.annotated(FqName("com.adkhambek.ktor.kit.ContributesAPI"))
+        LookupPredicate.BuilderContext.annotated(KtorKitNames.CONTRIBUTES_API)
 
     override fun FirDeclarationPredicateRegistrar.registerPredicates() {
         register(contributesApiPredicate)
@@ -51,16 +47,19 @@ class KtorKitDeclarationGenerationExtension(session: FirSession) : FirDeclaratio
         val regular = owner as? FirRegularClassSymbol ?: return false
         return regular.fir.declarations
             .filterIsInstance<FirRegularClass>()
-            .any { it.name == implName }
+            .any { it.name == KtorKitNames.IMPL_NAME }
     }
+
+    /** Whether [owner] is a contributed API whose `Impl` this plugin is responsible for. */
+    private fun needsGeneratedImpl(owner: FirClassSymbol<*>): Boolean =
+        isContributesApi(owner) && !hasUserDeclaredImpl(owner)
 
     override fun getNestedClassifiersNames(
         classSymbol: FirClassSymbol<*>,
         context: NestedClassGenerationContext,
     ): Set<Name> {
-        if (!isContributesApi(classSymbol)) return emptySet()
-        if (hasUserDeclaredImpl(classSymbol)) return emptySet()
-        return setOf(implName)
+        if (!needsGeneratedImpl(classSymbol)) return emptySet()
+        return setOf(KtorKitNames.IMPL_NAME)
     }
 
     override fun generateNestedClassLikeDeclaration(
@@ -68,14 +67,13 @@ class KtorKitDeclarationGenerationExtension(session: FirSession) : FirDeclaratio
         name: Name,
         context: NestedClassGenerationContext,
     ): FirClassLikeSymbol<*>? {
-        if (name != implName) return null
-        if (!isContributesApi(owner)) return null
-        if (hasUserDeclaredImpl(owner)) return null
+        if (name != KtorKitNames.IMPL_NAME) return null
+        if (!needsGeneratedImpl(owner)) return null
 
         val ifaceType = owner.classId.constructClassLikeType(emptyArray(), false)
         val newClass = createNestedClass(
             owner = owner,
-            name = implName,
+            name = KtorKitNames.IMPL_NAME,
             key = KtorKitPluginKey,
             classKind = ClassKind.CLASS,
         ) {
@@ -90,22 +88,15 @@ class KtorKitDeclarationGenerationExtension(session: FirSession) : FirDeclaratio
         classSymbol: FirClassSymbol<*>,
         context: MemberGenerationContext,
     ): Set<Name> {
-        if (!isOurGeneratedImpl(classSymbol)) return emptySet()
-        val ifaceFunctionNames = ownerInterfaceOf(classSymbol)
-            ?.declarationSymbols
-            ?.filterIsInstance<FirNamedFunctionSymbol>()
-            ?.filter { isAbstractFunction(it) }
-            ?.map { it.name }
-            ?.toSet()
-            .orEmpty()
-        return ifaceFunctionNames + SpecialNames.INIT
+        val iface = interfaceOfGeneratedImpl(classSymbol) ?: return emptySet()
+        return abstractFunctionsOf(iface).map { it.name }.toSet() + SpecialNames.INIT
     }
 
     override fun generateConstructors(context: MemberGenerationContext): List<FirConstructorSymbol> {
         val owner = context.owner
-        if (!isOurGeneratedImpl(owner)) return emptyList()
+        if (interfaceOfGeneratedImpl(owner) == null) return emptyList()
 
-        val ktorClientType = ktorClientClassId.constructClassLikeType(emptyArray(), false)
+        val ktorClientType = KtorKitNames.KTOR_CLIENT_ID.constructClassLikeType(emptyArray(), false)
         val ctor = createConstructor(
             owner = owner,
             key = KtorKitPluginKey,
@@ -121,12 +112,10 @@ class KtorKitDeclarationGenerationExtension(session: FirSession) : FirDeclaratio
         context: MemberGenerationContext?,
     ): List<FirNamedFunctionSymbol> {
         val owner = context?.owner ?: return emptyList()
-        if (!isOurGeneratedImpl(owner)) return emptyList()
-        val iface = ownerInterfaceOf(owner) ?: return emptyList()
+        val iface = interfaceOfGeneratedImpl(owner) ?: return emptyList()
 
-        val abstractFn = iface.declarationSymbols
-            .filterIsInstance<FirNamedFunctionSymbol>()
-            .firstOrNull { it.name == callableId.callableName && isAbstractFunction(it) }
+        val abstractFn = abstractFunctionsOf(iface)
+            .firstOrNull { it.name == callableId.callableName }
             ?: return emptyList()
 
         val isSuspendFn = isSuspendFunction(abstractFn)
@@ -150,20 +139,18 @@ class KtorKitDeclarationGenerationExtension(session: FirSession) : FirDeclaratio
     }
 
     @OptIn(SymbolInternals::class)
-    private fun isAbstractFunction(symbol: FirNamedFunctionSymbol): Boolean = symbol.fir.isAbstract
+    private fun abstractFunctionsOf(iface: FirRegularClassSymbol): List<FirNamedFunctionSymbol> =
+        iface.declarationSymbols
+            .filterIsInstance<FirNamedFunctionSymbol>()
+            .filter { it.fir.isAbstract }
 
     @OptIn(SymbolInternals::class)
     private fun isSuspendFunction(symbol: FirNamedFunctionSymbol): Boolean = symbol.fir.isSuspend
 
-    private fun isOurGeneratedImpl(classSymbol: FirClassSymbol<*>): Boolean {
-        if (classSymbol.classId.shortClassName != implName) return false
-        val outerId = classSymbol.classId.outerClassId ?: return false
-        val outerSymbol = session.getRegularClassSymbolByClassId(outerId) ?: return false
-        return isContributesApi(outerSymbol) && !hasUserDeclaredImpl(outerSymbol)
-    }
-
-    private fun ownerInterfaceOf(implSymbol: FirClassSymbol<*>): FirRegularClassSymbol? {
-        val outerId = implSymbol.classId.outerClassId ?: return null
-        return session.getRegularClassSymbolByClassId(outerId)
+    /** The interface [classSymbol] implements, or null when it is not an `Impl` this plugin generated. */
+    private fun interfaceOfGeneratedImpl(classSymbol: FirClassSymbol<*>): FirRegularClassSymbol? {
+        if (classSymbol.classId.shortClassName != KtorKitNames.IMPL_NAME) return null
+        val outerId = classSymbol.classId.outerClassId ?: return null
+        return session.getRegularClassSymbolByClassId(outerId)?.takeIf { needsGeneratedImpl(it) }
     }
 }

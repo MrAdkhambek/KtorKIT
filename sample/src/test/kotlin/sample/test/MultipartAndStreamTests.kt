@@ -9,60 +9,59 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Ktor renders part names unquoted (`name=foo`); tolerate either form. */
-private fun String.hasPartNamed(name: String): Boolean =
-    Regex("""name="?${Regex.escape(name)}"?[;\r\n]""").containsMatchIn(this)
+private fun CapturedRequest.assertHasPart(name: String) {
+    val partName = Regex("""name="?${Regex.escape(name)}"?[;\r\n]""")
+    assertTrue(partName.containsMatchIn(body), body)
+}
 
 class MultipartTests {
     @Test fun `text parts appear in multipart body`() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().textParts(name = "ada", age = 207)
-        assertTrue(cap.body.hasPartNamed("name"), cap.body)
-        assertTrue("ada" in cap.body, cap.body)
-        assertTrue(cap.body.hasPartNamed("age"), cap.body)
-        assertTrue("207" in cap.body, cap.body)
+        cap.assertHasPart("name")
+        cap.assertBodyContains("ada")
+        cap.assertHasPart("age")
+        cap.assertBodyContains("207")
     }
 
     @Test fun `multipart sets multipart form-data content type`() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().textParts(name = "x", age = 1)
-        val ct = cap.header("Content-Type")
-        assertTrue(ct?.contains("multipart/form-data") == true, "Content-Type=$ct")
+        cap.assertContentTypeContains("multipart/form-data")
     }
 
     @Test fun `multipart content type carries a boundary`() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().textParts(name = "x", age = 1)
-        val ct = cap.header("Content-Type")
-        assertTrue(ct?.contains("boundary=") == true, "Content-Type=$ct")
+        cap.assertContentTypeContains("boundary=")
     }
 
     @Test fun `ByteArray part is sent with its filename`() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().filePart(meta = "info", file = "file-content".encodeToByteArray())
-        assertTrue("filename=\"report.txt\"" in cap.body, cap.body)
-        assertTrue("file-content" in cap.body, cap.body)
+        cap.assertBodyContains("filename=\"report.txt\"", "file-content")
     }
 
     @Test fun `ByteArray part coexists with a text part`() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().filePart(meta = "info", file = "bytes".encodeToByteArray())
-        assertTrue(cap.body.hasPartNamed("meta"), cap.body)
-        assertTrue("info" in cap.body, cap.body)
-        assertTrue(cap.body.hasPartNamed("file"), cap.body)
+        cap.assertHasPart("meta")
+        cap.assertBodyContains("info")
+        cap.assertHasPart("file")
     }
 
     @Test fun `null part is dropped`() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().nullablePart(name = "ada", optional = null)
-        assertTrue(cap.body.hasPartNamed("name"), cap.body)
+        cap.assertHasPart("name")
         assertFalse("optional" in cap.body, cap.body)
     }
 
     @Test fun `non-null optional part is sent`() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().nullablePart(name = "ada", optional = "extra")
-        assertTrue(cap.body.hasPartNamed("optional"), cap.body)
-        assertTrue("extra" in cap.body, cap.body)
+        cap.assertHasPart("optional")
+        cap.assertBodyContains("extra")
     }
 
     @Test fun `multipart uses POST`() = runTest {

@@ -25,15 +25,6 @@ object KtorKitDeclarationCheckers : DeclarationCheckers() {
         setOf(HttpVerbChecker, PathPlaceholderChecker, FormEncodingChecker, ParameterBindingChecker)
 }
 
-private val CONTRIBUTES_API_ID = KtorKitNames.CONTRIBUTES_API_ID
-private val HTTP_VERB_IDS = KtorKitNames.HTTP_VERB_IDS
-private val PATH_ID = KtorKitNames.PATH_ID
-private val FIELD_ID = KtorKitNames.FIELD_ID
-private val FIELD_MAP_ID = KtorKitNames.FIELD_MAP_ID
-private val FORM_URL_ENCODED_ID = KtorKitNames.FORM_URL_ENCODED_ID
-private val PART_ID = KtorKitNames.PART_ID
-private val MULTIPART_ID = KtorKitNames.MULTIPART_ID
-private val BODY_ID = KtorKitNames.BODY_ID
 private val PLACEHOLDER_REGEX = Regex("""\{([A-Za-z_][A-Za-z0-9_]*)}""")
 
 private fun FirAnnotationContainer.findAnnotation(classId: ClassId): FirAnnotation? =
@@ -45,7 +36,7 @@ private fun FirAnnotationContainer.hasAnnotation(classId: ClassId): Boolean =
 object ContributesApiOnInterfaceChecker : FirRegularClassChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(declaration: FirRegularClass) {
-        if (!declaration.hasAnnotation(CONTRIBUTES_API_ID)) return
+        if (!declaration.hasAnnotation(KtorKitNames.CONTRIBUTES_API_ID)) return
         if (declaration.classKind != ClassKind.INTERFACE) {
             reporter.reportOn(declaration.source, KtorKitErrors.CONTRIBUTES_API_NOT_INTERFACE)
         }
@@ -60,14 +51,14 @@ object ContributesApiOnInterfaceChecker : FirRegularClassChecker(MppCheckerKind.
 private fun parentIsContributesApi(context: CheckerContext): Boolean {
     val parent = (context.containingDeclarations.lastOrNull() as? FirRegularClassSymbol)?.fir
         ?: return false
-    return parent.hasAnnotation(CONTRIBUTES_API_ID) && parent.classKind == ClassKind.INTERFACE
+    return parent.hasAnnotation(KtorKitNames.CONTRIBUTES_API_ID) && parent.classKind == ClassKind.INTERFACE
 }
 
 object HttpVerbChecker : FirSimpleFunctionChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(declaration: FirNamedFunction) {
         if (!parentIsContributesApi(context)) return
-        val verbCount = HTTP_VERB_IDS.count { declaration.hasAnnotation(it) }
+        val verbCount = KtorKitNames.HTTP_VERB_IDS.count { declaration.hasAnnotation(it) }
         when {
             verbCount == 0 ->
                 reporter.reportOn(declaration.source, KtorKitErrors.MISSING_HTTP_VERB)
@@ -81,13 +72,13 @@ object PathPlaceholderChecker : FirSimpleFunctionChecker(MppCheckerKind.Common) 
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(declaration: FirNamedFunction) {
         if (!parentIsContributesApi(context)) return
-        val verbAnn = HTTP_VERB_IDS.firstNotNullOfOrNull { declaration.findAnnotation(it) } ?: return
+        val verbAnn = KtorKitNames.HTTP_VERB_IDS.firstNotNullOfOrNull { declaration.findAnnotation(it) } ?: return
         val pathTemplate = constStringArg(verbAnn) ?: return
         val placeholders = PLACEHOLDER_REGEX.findAll(pathTemplate).map { it.groupValues[1] }.toSet()
 
         val pathParamNames = mutableSetOf<String>()
         for (param in declaration.valueParameters) {
-            val pathAnn = param.findAnnotation(PATH_ID) ?: continue
+            val pathAnn = param.findAnnotation(KtorKitNames.PATH_ID) ?: continue
             val name = constStringArg(pathAnn) ?: continue
             pathParamNames += name
             if (name !in placeholders) {
@@ -115,23 +106,23 @@ object FormEncodingChecker : FirSimpleFunctionChecker(MppCheckerKind.Common) {
     override fun check(declaration: FirNamedFunction) {
         if (!parentIsContributesApi(context)) return
 
-        val isForm = declaration.hasAnnotation(FORM_URL_ENCODED_ID)
-        val isMultipart = declaration.hasAnnotation(MULTIPART_ID)
+        val isForm = declaration.hasAnnotation(KtorKitNames.FORM_URL_ENCODED_ID)
+        val isMultipart = declaration.hasAnnotation(KtorKitNames.MULTIPART_ID)
         if (isForm && isMultipart) {
             reporter.reportOn(declaration.source, KtorKitErrors.CONFLICTING_BODY_ENCODING)
             return
         }
 
         for (param in declaration.valueParameters) {
-            if (!isForm && (param.hasAnnotation(FIELD_ID) || param.hasAnnotation(FIELD_MAP_ID))) {
+            if (!isForm && (param.hasAnnotation(KtorKitNames.FIELD_ID) || param.hasAnnotation(KtorKitNames.FIELD_MAP_ID))) {
                 reporter.reportOn(param.source, KtorKitErrors.FORM_PARAM_WITHOUT_FORM_ENCODED)
             }
-            if (!isMultipart && param.hasAnnotation(PART_ID)) {
+            if (!isMultipart && param.hasAnnotation(KtorKitNames.PART_ID)) {
                 reporter.reportOn(param.source, KtorKitErrors.PART_WITHOUT_MULTIPART)
             }
             // An encoded form wins over requestBody in RequestBuilder.configureRequest(),
             // so a @Body alongside one would never reach the wire.
-            if ((isForm || isMultipart) && param.hasAnnotation(BODY_ID)) {
+            if ((isForm || isMultipart) && param.hasAnnotation(KtorKitNames.BODY_ID)) {
                 reporter.reportOn(param.source, KtorKitErrors.BODY_WITH_ENCODED_FORM)
             }
         }

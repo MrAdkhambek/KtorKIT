@@ -1,5 +1,3 @@
-import com.vanniktech.maven.publish.MavenPublishBaseExtension
-
 plugins {
     id("com.vanniktech.maven.publish")
 }
@@ -13,7 +11,7 @@ plugins {
 // signing key is a prerequisite for publishing anywhere, including publishToMavenLocal.
 // Supply it either from the GPG keyring (signing.keyId / signing.secretKeyRingFile in
 // ~/.gradle/gradle.properties) or in memory via ORG_GRADLE_PROJECT_signingInMemoryKey.
-extensions.configure<MavenPublishBaseExtension> {
+mavenPublishing {
     publishToMavenCentral()
     signAllPublications()
 }

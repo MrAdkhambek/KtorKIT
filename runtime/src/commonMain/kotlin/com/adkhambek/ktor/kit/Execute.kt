@@ -35,7 +35,7 @@ class RequestBuilder internal constructor(
     private val httpMethod: String,
     private val pathTemplate: String,
 ) {
-    private class MultipartPart(val name: String, val fileName: String, val value: Any?)
+    private class MultipartPart(val name: String, val fileName: String, val value: Any)
 
     private val pathBindings = mutableMapOf<String, Any?>()
     private val queryBindings = mutableMapOf<String, Any?>()
@@ -80,8 +80,7 @@ class RequestBuilder internal constructor(
     fun useUrl(value: String) = apply { absoluteUrl = value }
 
     suspend fun <T> executeWithDeserializer(deserializer: DeserializationStrategy<T>): T {
-        val text = executeAsString()
-        return ktorkitJson.decodeFromString(deserializer, text)
+        return ktorkitJson.decodeFromString(deserializer, executeAsString())
     }
 
     suspend fun executeAsString(): String = doRequest().bodyAsText()
@@ -103,8 +102,8 @@ class RequestBuilder internal constructor(
         deserializer: DeserializationStrategy<T>,
     ): Response<T> {
         val raw = doRequest()
-        val text = raw.bodyAsText()
-        return Response(raw.status, raw.headers, ktorkitJson.decodeFromString(deserializer, text))
+        val body = ktorkitJson.decodeFromString(deserializer, raw.bodyAsText())
+        return Response(raw.status, raw.headers, body)
     }
 
     /**
@@ -138,14 +137,8 @@ class RequestBuilder internal constructor(
         client.httpClient.request { configureRequest() }
 
     private fun HttpRequestBuilder.configureRequest() {
-        var path = pathTemplate
-        for ((k, v) in pathBindings) path = path.replace("{$k}", v.toString().encodeURLPathPart())
-        val finalUrl = absoluteUrl ?: run {
-            val base = (baseUrlOverride ?: client.baseUrl).trimEnd('/')
-            "$base/${path.trimStart('/')}"
-        }
         method = HttpMethod.parse(httpMethod)
-        url(finalUrl)
+        url(absoluteUrl ?: resolveTemplateUrl())
         for ((k, v) in queryBindings) if (v != null) parameter(k, v)
         for ((k, v) in headerBindings) header(k, v)
         when {
@@ -162,9 +155,15 @@ class RequestBuilder internal constructor(
         }
     }
 
+    private fun resolveTemplateUrl(): String {
+        var path = pathTemplate
+        for ((k, v) in pathBindings) path = path.replace("{$k}", v.toString().encodeURLPathPart())
+        val base = (baseUrlOverride ?: client.baseUrl).trimEnd('/')
+        return "$base/${path.trimStart('/')}"
+    }
+
     private fun FormBuilder.appendPart(part: MultipartPart) {
         when (val value = part.value) {
-            null -> Unit
             is ByteArray -> append(
                 key = part.name,
                 value = value,

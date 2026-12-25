@@ -34,6 +34,7 @@ import org.jetbrains.kotlin.ir.declarations.IrVariable
 import org.jetbrains.kotlin.ir.expressions.IrConst
 import org.jetbrains.kotlin.ir.expressions.IrConstructorCall
 import org.jetbrains.kotlin.ir.expressions.IrExpression
+import org.jetbrains.kotlin.ir.expressions.IrFunctionAccessExpression
 import org.jetbrains.kotlin.ir.expressions.IrVararg
 import org.jetbrains.kotlin.ir.expressions.impl.IrInstanceInitializerCallImpl
 import org.jetbrains.kotlin.ir.symbols.IrSimpleFunctionSymbol
@@ -54,7 +55,6 @@ import org.jetbrains.kotlin.ir.util.primaryConstructor
 import org.jetbrains.kotlin.ir.util.render
 import org.jetbrains.kotlin.ir.visitors.IrElementTransformerVoid
 import org.jetbrains.kotlin.name.CallableId
-import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.name.Name
 
@@ -70,11 +70,15 @@ private val IrDeclaration.isKtorKitGenerated: Boolean
  * The function itself plus everything it overrides. Annotations live on the interface
  * declaration, never on the generated override, so every annotation lookup searches here.
  */
-private val IrSimpleFunction.selfAndOverridden: List<IrSimpleFunction>
-    get() = listOf(this) + allOverridden()
+private fun IrSimpleFunction.selfAndOverridden(): List<IrSimpleFunction> =
+    listOf(this) + allOverridden()
 
-private fun IrSimpleFunction.findKtorKitAnnotation(fqName: FqName): IrConstructorCall? =
-    selfAndOverridden.firstNotNullOfOrNull { it.getAnnotation(fqName) }
+private fun List<IrSimpleFunction>.findAnnotation(fqName: FqName): IrConstructorCall? =
+    firstNotNullOfOrNull { it.getAnnotation(fqName) }
+
+/** The type argument at [index]; null when it is absent or a star projection. */
+private fun IrType.typeArgumentOrNull(index: Int): IrType? =
+    (this as? IrSimpleType)?.arguments?.getOrNull(index)?.typeOrNull
 
 class GeneratedBodyFiller(
     private val pluginContext: IrPluginContext,
@@ -119,16 +123,15 @@ class GeneratedBodyFiller(
             ?: error("Cannot find com.adkhambek.ktor.kit.KtorClient")
     }
 
+    private fun functionsNamed(pkg: FqName, name: String) =
+        pluginContext.referenceFunctions(CallableId(pkg, Name.identifier(name)))
+
     private fun rbFn(name: String) =
         pluginContext.referenceFunctions(
             CallableId(KtorKitNames.REQUEST_BUILDER_ID, Name.identifier(name))
         ).first()
 
-    private val beginRequestFn by lazy {
-        pluginContext.referenceFunctions(
-            CallableId(KtorKitNames.PKG, Name.identifier("beginRequest"))
-        ).first()
-    }
+    private val beginRequestFn by lazy { functionsNamed(KtorKitNames.PKG, "beginRequest").first() }
     private val rbPathFn by lazy { rbFn("path") }
     private val rbQueryFn by lazy { rbFn("query") }
     private val rbBodyFn by lazy { rbFn("body") }
@@ -145,7 +148,7 @@ class GeneratedBodyFiller(
     private val rbExecuteAsFlowOfStringFn by lazy { rbFn("executeAsFlowOfString") }
     private val rbUseBaseUrlFn by lazy { rbFn("useBaseUrl") }
     private val rbUseUrlFn by lazy { rbFn("useUrl") }
-    private val rbExecuteFn by lazy { rbFn("executeAsString") }
+    private val rbExecuteAsStringFn by lazy { rbFn("executeAsString") }
     private val rbExecuteIgnoringBodyFn by lazy { rbFn("executeIgnoringBody") }
     private val rbExecuteWithDeserializerFn by lazy { rbFn("executeWithDeserializer") }
     private val rbExecuteAsResponseStringFn by lazy { rbFn("executeAsResponseString") }
@@ -153,22 +156,19 @@ class GeneratedBodyFiller(
 
     private val builtinsPkg = FqName("kotlinx.serialization.builtins")
     private val mapSerializerFn by lazy {
-        pluginContext.referenceFunctions(CallableId(builtinsPkg, Name.identifier("MapSerializer")))
+        functionsNamed(builtinsPkg, "MapSerializer")
             .firstOrNull { it.owner.regularParameters.size == 2 }
             ?: error("kotlinx.serialization.builtins.MapSerializer not found")
     }
     private val listSerializerFn by lazy {
-        pluginContext.referenceFunctions(CallableId(builtinsPkg, Name.identifier("ListSerializer")))
+        functionsNamed(builtinsPkg, "ListSerializer")
             .firstOrNull { it.owner.regularParameters.size == 1 }
             ?: error("kotlinx.serialization.builtins.ListSerializer not found")
     }
-    /**
-     * Builtin `serializer()` extensions indexed by the FQN of their Companion receiver.
-     * Built once: the linear form rebuilt ~16 fully-qualified name strings on every
-     * lookup, and every user `@Serializable` type paid that full scan before missing.
-     */
+
+    /** Builtin `serializer()` extensions indexed by the FQN of their Companion receiver. */
     private val primitiveSerializerByReceiver: Map<String, IrSimpleFunctionSymbol> by lazy {
-        pluginContext.referenceFunctions(CallableId(builtinsPkg, Name.identifier("serializer")))
+        functionsNamed(builtinsPkg, "serializer")
             .mapNotNull { fn ->
                 val receiverFqn = fn.owner.parameters
                     .firstOrNull { it.kind == IrParameterKind.ExtensionReceiver }
@@ -182,9 +182,7 @@ class GeneratedBodyFiller(
             .firstOrNull() ?: error("kotlinx.serialization.builtins.nullable not found")
         prop.owner.getter?.symbol ?: error("nullable property has no getter")
     }
-    private val errorFn by lazy {
-        pluginContext.referenceFunctions(CallableId(FqName("kotlin"), Name.identifier("error"))).first()
-    }
+    private val errorFn by lazy { functionsNamed(FqName("kotlin"), "error").first() }
 
     override fun visitClass(declaration: IrClass): IrStatement {
         if (declaration.isKtorKitGenerated) {
@@ -207,9 +205,10 @@ class GeneratedBodyFiller(
             fillConstructorBody(ctor, implClass, clientField)
         }
 
+        val baseUrl = interfaceBaseUrlOf(implClass)
         for (fn in implClass.functions) {
             if (!fn.isKtorKitGenerated || fn.body != null) continue
-            fillMethodBody(fn, clientField)
+            fillMethodBody(fn, clientField, baseUrl)
         }
     }
 
@@ -233,14 +232,16 @@ class GeneratedBodyFiller(
         }
     }
 
-    private fun fillMethodBody(fn: IrSimpleFunction, clientField: IrField) {
+    private fun fillMethodBody(fn: IrSimpleFunction, clientField: IrField, baseUrl: String?) {
         currentSourceLocation = sourceLocationOf(fn)
-        val httpInfo = httpMethodOf(fn)
-        if (httpInfo == null) {
+        // Resolved once: every annotation lookup below walks the same declarations.
+        val declarations = fn.selfAndOverridden()
+        val httpMethod = httpMethodOf(declarations)
+        if (httpMethod == null) {
             stubMethodBody(fn)
             return
         }
-        val (verb, pathTemplate) = httpInfo
+        val (verb, pathTemplate) = httpMethod
 
         val builder = DeclarationIrBuilder(pluginContext, fn.symbol)
         val thisParam = fn.parameters.firstOrNull { it.kind == IrParameterKind.DispatchReceiver }
@@ -255,31 +256,35 @@ class GeneratedBodyFiller(
                 },
                 nameHint = "rb",
             )
-            interfaceBaseUrlOf(fn)?.let { baseUrl ->
-                +irCall(rbUseBaseUrlFn).apply {
-                    arguments[0] = irGet(rb)
-                    arguments[1] = irString(baseUrl)
-                }
+            if (baseUrl != null) {
+                +rbCall(rbUseBaseUrlFn, rb, irString(baseUrl))
             }
-            for ((hName, hValue) in staticHeadersOf(fn)) {
-                +irCall(rbHeaderFn).apply {
-                    arguments[0] = irGet(rb)
-                    arguments[1] = irString(hName)
-                    arguments[2] = irString(hValue)
-                }
+            for ((name, value) in staticHeadersOf(declarations)) {
+                +rbCall(rbHeaderFn, rb, irString(name), irString(value))
             }
-            if (isFormEncoded(fn)) {
-                +irCall(rbFormEncodedFn).apply { arguments[0] = irGet(rb) }
+            if (declarations.findAnnotation(KtorKitNames.FORM_URL_ENCODED) != null) {
+                +rbCall(rbFormEncodedFn, rb)
             }
-            if (isMultipart(fn)) {
-                +irCall(rbMultipartFn).apply { arguments[0] = irGet(rb) }
+            if (declarations.findAnnotation(KtorKitNames.MULTIPART) != null) {
+                +rbCall(rbMultipartFn, rb)
             }
-            val overriddenParams = fn.allOverridden().map { it.regularParameters }
+            val parameterLists = declarations.map { it.regularParameters }
             for ((index, param) in fn.regularParameters.withIndex()) {
-                bindParameter(rb, param, index, overriddenParams)
+                // Overridden declarations match the generated override by parameter position.
+                bindParameter(rb, param, parameterLists.mapNotNull { it.getOrNull(index) })
             }
-            +irReturn(buildExecuteCall(rb, fn))
+            +irReturn(buildExecuteCall(rb, fn.returnType))
         }
+    }
+
+    /** Calls the `RequestBuilder` member [fn] on [rb]; arguments[0] is the dispatch receiver. */
+    private fun IrBuilderWithScope.rbCall(
+        fn: IrSimpleFunctionSymbol,
+        rb: IrVariable,
+        vararg args: IrExpression,
+    ): IrFunctionAccessExpression = irCall(fn).apply {
+        arguments[0] = irGet(rb)
+        args.forEachIndexed { index, arg -> arguments[index + 1] = arg }
     }
 
     /**
@@ -287,30 +292,26 @@ class GeneratedBodyFiller(
      *
      * Bindings are resolved in declaration order and stop at the first match, so a
      * parameter costs one annotation lookup rather than one per supported annotation.
+     *
+     * [declarations] is [param] itself followed by its counterparts in the overridden functions.
      */
     private fun IrBlockBodyBuilder.bindParameter(
         rb: IrVariable,
         param: IrValueParameter,
-        index: Int,
-        overriddenParams: List<List<IrValueParameter>>,
+        declarations: List<IrValueParameter>,
     ) {
         val (fqName, annotation) = bindingOrder
             .firstNotNullOfOrNull { fq ->
-                paramAnnotation(param, index, overriddenParams, fq)?.let { fq to it }
+                declarations.firstNotNullOfOrNull { it.getAnnotation(fq) }?.let { fq to it }
             }
             ?: return
 
         // `(name, value)` shape — the annotation's string argument names the binding.
-        fun named(symbol: IrSimpleFunctionSymbol) = irCall(symbol).apply {
-            arguments[0] = irGet(rb)
-            arguments[1] = irString(constStringArg(annotation))
-            arguments[2] = irGet(param)
-        }
+        fun named(symbol: IrSimpleFunctionSymbol) =
+            rbCall(symbol, rb, irString(constStringArg(annotation)), irGet(param))
+
         // `(value)` shape — the whole parameter is passed through.
-        fun value(symbol: IrSimpleFunctionSymbol) = irCall(symbol).apply {
-            arguments[0] = irGet(rb)
-            arguments[1] = irGet(param)
-        }
+        fun value(symbol: IrSimpleFunctionSymbol) = rbCall(symbol, rb, irGet(param))
 
         when (fqName) {
             KtorKitNames.PATH -> +named(rbPathFn)
@@ -321,23 +322,20 @@ class GeneratedBodyFiller(
             KtorKitNames.QUERY_MAP -> +value(rbQueryMapFn)
             KtorKitNames.FIELD_MAP -> +value(rbFieldMapFn)
             KtorKitNames.URL -> +value(rbUseUrlFn)
-            KtorKitNames.PART -> +irCall(rbPartFn).apply {
-                arguments[0] = irGet(rb)
-                arguments[1] = irString(constStringArg(annotation))
-                arguments[2] = irString(constStringArgAt(annotation, 1) ?: "")
-                arguments[3] = irGet(param)
-            }
+            KtorKitNames.PART -> +rbCall(
+                rbPartFn,
+                rb,
+                irString(constStringArg(annotation)),
+                irString(constStringArgOrNull(annotation, 1) ?: ""),
+                irGet(param),
+            )
             KtorKitNames.BODY -> {
                 val bodyType = param.type
                 if (bodyType.classFqName == KtorKitNames.STRING_FQ_NAME) {
                     +value(rbBodyFn)
                 } else {
                     // Symmetric with return types: serialize @Body via kotlinx.serialization
-                    val bodySerializer = resolveSerializer(bodyType)
-                    +irCall(rbBodyJsonFn).apply {
-                        arguments[0] = irGet(rb)
-                        arguments[1] = irGet(param)
-                        arguments[2] = bodySerializer
+                    +rbCall(rbBodyJsonFn, rb, irGet(param), resolveSerializer(bodyType)).apply {
                         typeArguments[0] = bodyType
                     }
                 }
@@ -345,10 +343,7 @@ class GeneratedBodyFiller(
         }
     }
 
-    /**
-     * Binding annotations in precedence order — the first one present on a parameter wins,
-     * which is the order the previous chained `when` encoded.
-     */
+    /** Binding annotations in precedence order — the first one present on a parameter wins. */
     private val bindingOrder = listOf(
         KtorKitNames.PATH,
         KtorKitNames.QUERY,
@@ -362,64 +357,43 @@ class GeneratedBodyFiller(
         KtorKitNames.URL,
     )
 
-    private fun IrBlockBodyBuilder.buildExecuteCall(
-        rb: IrVariable,
-        fn: IrSimpleFunction,
-    ): IrExpression {
-        val returnType = fn.returnType
-        val returnFqn = returnType.classFqName
-
-        wrappedExecute(rb, returnType, returnFqn, KtorKitNames.FLOW_FQ_NAME, rbExecuteAsFlowOfStringFn, rbExecuteAsFlowFn)
-            ?.let { return it }
-        wrappedExecute(rb, returnType, returnFqn, KtorKitNames.RESPONSE_FQ_NAME, rbExecuteAsResponseStringFn, rbExecuteAsResponseWithDeserializerFn)
-            ?.let { return it }
-
-        if (returnFqn == KtorKitNames.STRING_FQ_NAME) {
-            return irCall(rbExecuteFn).apply { arguments[0] = irGet(rb) }
+    private fun IrBuilderWithScope.buildExecuteCall(rb: IrVariable, returnType: IrType): IrExpression =
+        when (returnType.classFqName) {
+            KtorKitNames.FLOW_FQ_NAME ->
+                wrappedExecute(rb, returnType, "Flow", rbExecuteAsFlowOfStringFn, rbExecuteAsFlowFn)
+            KtorKitNames.RESPONSE_FQ_NAME ->
+                wrappedExecute(rb, returnType, "Response", rbExecuteAsResponseStringFn, rbExecuteAsResponseWithDeserializerFn)
+            KtorKitNames.STRING_FQ_NAME -> rbCall(rbExecuteAsStringFn, rb)
+            // Unit has no serializer; run the request and drop the body.
+            KtorKitNames.UNIT_FQ_NAME -> rbCall(rbExecuteIgnoringBodyFn, rb)
+            else -> deserializingExecute(rb, returnType, rbExecuteWithDeserializerFn)
         }
-
-        // Unit has no serializer; run the request and drop the body.
-        if (returnFqn == KtorKitNames.UNIT_FQ_NAME) {
-            return irCall(rbExecuteIgnoringBodyFn).apply { arguments[0] = irGet(rb) }
-        }
-
-        val serializerCall = resolveSerializer(returnType)
-        return irCall(rbExecuteWithDeserializerFn).apply {
-            arguments[0] = irGet(rb)
-            arguments[1] = serializerCall
-            typeArguments[0] = returnType
-        }
-    }
 
     /**
      * Handles the `Wrapper<T>` return shapes (`Flow<T>`, `Response<T>`), which differ only
-     * in which runtime entry points they call. Returns null when [returnType] is not the
-     * given wrapper.
+     * in which runtime entry points they call.
      */
-    private fun IrBlockBodyBuilder.wrappedExecute(
+    private fun IrBuilderWithScope.wrappedExecute(
         rb: IrVariable,
         returnType: IrType,
-        returnFqn: FqName?,
-        wrapperFqn: FqName,
+        wrapper: String,
         stringFn: IrSimpleFunctionSymbol,
         typedFn: IrSimpleFunctionSymbol,
-    ): IrExpression? {
-        if (returnFqn != wrapperFqn || returnType !is IrSimpleType) return null
-        val inner = returnType.arguments.firstOrNull()?.typeOrNull
-            ?: return failWith(
-                "ktorkit: ${wrapperFqn.shortName()}<*> needs a concrete type argument; " +
-                    "star projections are not supported."
-            )
+    ): IrExpression {
+        val inner = returnType.typeArgumentOrNull(0) ?: return failWith(starProjectionMessage(wrapper))
         return if (inner.classFqName == KtorKitNames.STRING_FQ_NAME) {
-            irCall(stringFn).apply { arguments[0] = irGet(rb) }
+            rbCall(stringFn, rb)
         } else {
-            val ser = resolveSerializer(inner)
-            irCall(typedFn).apply {
-                arguments[0] = irGet(rb)
-                arguments[1] = ser
-                typeArguments[0] = inner
-            }
+            deserializingExecute(rb, inner, typedFn)
         }
+    }
+
+    private fun IrBuilderWithScope.deserializingExecute(
+        rb: IrVariable,
+        type: IrType,
+        executeFn: IrSimpleFunctionSymbol,
+    ): IrExpression = rbCall(executeFn, rb, resolveSerializer(type)).apply {
+        typeArguments[0] = type
     }
 
     private fun IrBuilderWithScope.resolveSerializer(type: IrType): IrExpression {
@@ -432,18 +406,18 @@ class GeneratedBodyFiller(
             }
         }
         val fqn = type.classFqName
-        if (fqn == KtorKitNames.LIST_FQ_NAME && type is IrSimpleType) {
-            val elemType = type.arguments.firstOrNull()?.typeOrNull
+        if (fqn == KtorKitNames.LIST_FQ_NAME) {
+            val elemType = type.typeArgumentOrNull(0)
                 ?: return failWith(starProjectionMessage("List"))
             return irCall(listSerializerFn).apply {
                 arguments[0] = resolveSerializer(elemType)
                 typeArguments[0] = elemType
             }
         }
-        if (fqn == KtorKitNames.MAP_FQ_NAME && type is IrSimpleType) {
-            val keyType = type.arguments.getOrNull(0)?.typeOrNull
+        if (fqn == KtorKitNames.MAP_FQ_NAME) {
+            val keyType = type.typeArgumentOrNull(0)
                 ?: return failWith(starProjectionMessage("Map"))
-            val valueType = type.arguments.getOrNull(1)?.typeOrNull
+            val valueType = type.typeArgumentOrNull(1)
                 ?: return failWith(starProjectionMessage("Map"))
             return irCall(mapSerializerFn).apply {
                 arguments[0] = resolveSerializer(keyType)
@@ -452,21 +426,25 @@ class GeneratedBodyFiller(
                 typeArguments[1] = valueType
             }
         }
-        // Built-in primitives (String, Int, Long, Boolean, ...) — extension fn on Companion
-        primitiveSerializerCall(type, fqn?.asString())?.let { return it }
-        val notSerializable =
+        val companion = type.classOrNull?.owner?.companionObject()
+        // Built-in primitives (String, Int, Long, Boolean, ...) declare `serializer()` as an
+        // extension on their Companion; @Serializable classes have it as a Companion member.
+        val serializerFn = companion?.let {
+            primitiveSerializerByReceiver["${fqn?.asString()}.Companion"] ?: memberSerializerOf(it)
+        } ?: return failWith(
             "ktorkit: cannot build a serializer for '${fqn?.asString() ?: type.render()}'. " +
                 "Annotate the type with @Serializable and apply the " +
                 "kotlinx-serialization compiler plugin."
-        val companion = type.classOrNull?.owner?.companionObject()
-            ?: return failWith(notSerializable)
-        val serializerFn = companion.functions.firstOrNull {
-            it.name.asString() == "serializer" && it.regularParameters.isEmpty()
-        } ?: return failWith(notSerializable)
-        return irCall(serializerFn.symbol).apply {
+        )
+        return irCall(serializerFn).apply {
             arguments[0] = irGetObject(companion.symbol)
         }
     }
+
+    private fun memberSerializerOf(companion: IrClass): IrSimpleFunctionSymbol? =
+        companion.functions
+            .firstOrNull { it.name.asString() == "serializer" && it.regularParameters.isEmpty() }
+            ?.symbol
 
     private fun starProjectionMessage(wrapper: String) =
         "ktorkit: $wrapper<*> needs a concrete type argument; star projections are not supported."
@@ -482,30 +460,14 @@ class GeneratedBodyFiller(
         }
     }
 
-    private fun IrBuilderWithScope.primitiveSerializerCall(type: IrType, fqn: String?): IrExpression? {
-        if (fqn == null) return null
-        val companion = type.classOrNull?.owner?.companionObject() ?: return null
-        val match = primitiveSerializerByReceiver["$fqn.Companion"] ?: return null
-        return irCall(match).apply { arguments[0] = irGetObject(companion.symbol) }
+    private fun interfaceBaseUrlOf(implClass: IrClass): String? {
+        val iface = implClass.parent as? IrClass ?: return null
+        val ann = iface.getAnnotation(KtorKitNames.CONTRIBUTES_API) ?: return null
+        return constStringArgOrNull(ann, 0)?.takeIf { it.isNotEmpty() }
     }
 
-    private fun interfaceBaseUrlOf(fn: IrSimpleFunction): String? {
-        // fn lives on Impl; Impl is nested in the interface
-        val implClass = fn.parent as? IrClass ?: return null
-        val ifaceClass = implClass.parent as? IrClass ?: return null
-        val ann = ifaceClass.getAnnotation(KtorKitNames.CONTRIBUTES_API) ?: return null
-        val raw = (ann.arguments.getOrNull(0) as? IrConst)?.value as? String ?: return null
-        return raw.takeIf { it.isNotEmpty() }
-    }
-
-    private fun isFormEncoded(fn: IrSimpleFunction): Boolean =
-        fn.findKtorKitAnnotation(KtorKitNames.FORM_URL_ENCODED) != null
-
-    private fun isMultipart(fn: IrSimpleFunction): Boolean =
-        fn.findKtorKitAnnotation(KtorKitNames.MULTIPART) != null
-
-    private fun staticHeadersOf(fn: IrSimpleFunction): List<Pair<String, String>> {
-        val ann = fn.findKtorKitAnnotation(KtorKitNames.HEADERS) ?: return emptyList()
+    private fun staticHeadersOf(declarations: List<IrSimpleFunction>): List<Pair<String, String>> {
+        val ann = declarations.findAnnotation(KtorKitNames.HEADERS) ?: return emptyList()
         val vararg = ann.arguments.getOrNull(0) as? IrVararg ?: return emptyList()
         return vararg.elements.mapNotNull { el ->
             val raw = (el as? IrConst)?.value as? String ?: return@mapNotNull null
@@ -515,27 +477,11 @@ class GeneratedBodyFiller(
         }
     }
 
-    private fun httpMethodOf(fn: IrSimpleFunction): Pair<String, String>? =
+    /** The HTTP verb and URL template, or null when no verb annotation is present. */
+    private fun httpMethodOf(declarations: List<IrSimpleFunction>): Pair<String, String>? =
         KtorKitNames.HTTP_VERB_FQ_NAMES.firstNotNullOfOrNull { (verb, fqName) ->
-            fn.findKtorKitAnnotation(fqName)?.let { verb to constStringArg(it) }
+            declarations.findAnnotation(fqName)?.let { verb to constStringArg(it) }
         }
-
-    /**
-     * Annotations live on the interface declaration, not on the generated override,
-     * so fall back through the overridden declarations by parameter position.
-     * [overriddenParams] is computed once per function rather than per lookup.
-     */
-    private fun paramAnnotation(
-        param: IrValueParameter,
-        index: Int,
-        overriddenParams: List<List<IrValueParameter>>,
-        fqName: FqName,
-    ): IrConstructorCall? {
-        param.getAnnotation(fqName)?.let { return it }
-        return overriddenParams.firstNotNullOfOrNull { params ->
-            params.getOrNull(index)?.getAnnotation(fqName)
-        }
-    }
 
     private fun constStringArg(ann: IrConstructorCall): String {
         val arg = ann.arguments.getOrNull(0) as? IrConst
@@ -544,6 +490,6 @@ class GeneratedBodyFiller(
     }
 
     /** Reads an optional constant String argument; null when the default was used. */
-    private fun constStringArgAt(ann: IrConstructorCall, index: Int): String? =
+    private fun constStringArgOrNull(ann: IrConstructorCall, index: Int): String? =
         (ann.arguments.getOrNull(index) as? IrConst)?.value as? String
 }

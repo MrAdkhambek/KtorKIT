@@ -13,9 +13,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
-import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
@@ -51,17 +49,18 @@ class JvmConsumerTest {
         val http = HttpClient(MockEngine) {
             engine {
                 addHandler { request ->
+                    val path = request.url.encodedPath
+                    val method = request.method.value
                     val body = when {
-                        request.url.encodedPath.endsWith("/stream") ->
+                        path.endsWith("/stream") ->
                             "{\"id\":1,\"title\":\"a\"}\n{\"id\":2,\"title\":\"b\"}"
-                        request.url.encodedPath.endsWith("/posts") && request.method.value == "GET" ->
+                        path.endsWith("/posts") && method == "GET" ->
                             """[{"id":1,"title":"first"}]"""
-                        request.method.value in setOf("POST", "DELETE") -> "ok"
+                        method in setOf("POST", "DELETE") -> "ok"
                         else -> """{"id":7,"title":"seven"}"""
                     }
                     respond(
-                        content = ByteReadChannel(body),
-                        status = HttpStatusCode.OK,
+                        content = body,
                         headers = headersOf(HttpHeaders.ContentType, "application/json"),
                     )
                 }

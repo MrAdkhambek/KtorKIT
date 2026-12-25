@@ -11,7 +11,6 @@ kotlin {
 dependencies {
     compileOnly(libs.kotlin.gradle.plugin.api)
     compileOnly(libs.kotlin.gradle.plugin)
-    compileOnly(gradleApi())
 }
 
 // Bakes the published coordinates into a generated constant so the plugin never hardcodes

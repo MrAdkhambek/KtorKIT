@@ -5,13 +5,6 @@ plugins {
 
 kotlin {
     jvmToolchain(21)
-}
-
-dependencies {
-    compileOnly(libs.kotlin.compiler.embeddable)
-}
-
-tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
     compilerOptions {
         freeCompilerArgs.addAll(
             "-opt-in=org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi",
@@ -23,4 +16,8 @@ tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach 
             "-Xcontext-parameters",
         )
     }
+}
+
+dependencies {
+    compileOnly(libs.kotlin.compiler.embeddable)
 }

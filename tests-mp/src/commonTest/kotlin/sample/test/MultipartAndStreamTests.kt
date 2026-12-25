@@ -9,59 +9,59 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /** Ktor renders part names unquoted (`name=foo`); tolerate either form. */
-private fun String.hasPartNamed(name: String): Boolean =
-    Regex("""name="?${Regex.escape(name)}"?[;\r\n]""").containsMatchIn(this)
+private fun CapturedRequest.assertHasPart(name: String) {
+    val partName = Regex("""name="?${Regex.escape(name)}"?[;\r\n]""")
+    assertTrue(partName.containsMatchIn(body), body)
+}
 
 class MultipartTests {
     @Test fun text_parts_in_body() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().textParts(name = "ada", age = 207)
-        assertTrue(cap.body.hasPartNamed("name"), cap.body)
-        assertTrue("ada" in cap.body, cap.body)
-        assertTrue(cap.body.hasPartNamed("age"), cap.body)
-        assertTrue("207" in cap.body, cap.body)
+        cap.assertHasPart("name")
+        cap.assertBodyContains("ada")
+        cap.assertHasPart("age")
+        cap.assertBodyContains("207")
     }
 
     @Test fun multipart_content_type() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().textParts(name = "x", age = 1)
-        val ct = cap.header("Content-Type")
-        assertTrue(ct?.contains("multipart/form-data") == true, "Content-Type=$ct")
+        cap.assertContentTypeContains("multipart/form-data")
     }
 
     @Test fun multipart_boundary_present() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().textParts(name = "x", age = 1)
-        assertTrue(cap.header("Content-Type")?.contains("boundary=") == true)
+        cap.assertContentTypeContains("boundary=")
     }
 
     @Test fun byte_array_part_filename() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().filePart(meta = "info", file = "file-content".encodeToByteArray())
-        assertTrue("filename=\"report.txt\"" in cap.body, cap.body)
-        assertTrue("file-content" in cap.body, cap.body)
+        cap.assertBodyContains("filename=\"report.txt\"", "file-content")
     }
 
     @Test fun byte_array_part_with_text_part() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().filePart(meta = "info", file = "bytes".encodeToByteArray())
-        assertTrue(cap.body.hasPartNamed("meta"), cap.body)
-        assertTrue("info" in cap.body, cap.body)
-        assertTrue(cap.body.hasPartNamed("file"), cap.body)
+        cap.assertHasPart("meta")
+        cap.assertBodyContains("info")
+        cap.assertHasPart("file")
     }
 
     @Test fun null_part_dropped() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().nullablePart(name = "ada", optional = null)
-        assertTrue(cap.body.hasPartNamed("name"), cap.body)
+        cap.assertHasPart("name")
         assertFalse("optional" in cap.body, cap.body)
     }
 
     @Test fun non_null_optional_part_sent() = runTest {
         val (c, cap) = mockSetup()
         c.create<MultipartApi>().nullablePart(name = "ada", optional = "extra")
-        assertTrue(cap.body.hasPartNamed("optional"), cap.body)
-        assertTrue("extra" in cap.body, cap.body)
+        cap.assertHasPart("optional")
+        cap.assertBodyContains("extra")
     }
 
     @Test fun multipart_uses_post() = runTest {
@@ -72,7 +72,11 @@ class MultipartTests {
 }
 
 class StreamingTests {
-    private val ndjson = "{\"id\":1,\"title\":\"a\"}\n{\"id\":2,\"title\":\"b\"}\n{\"id\":3,\"title\":\"c\"}"
+    private val ndjson = """
+        {"id":1,"title":"a"}
+        {"id":2,"title":"b"}
+        {"id":3,"title":"c"}
+    """.trimIndent()
 
     @Test fun flow_of_serializable() = runTest {
         val (c, _) = mockSetup(responseBody = ndjson)
@@ -98,7 +102,7 @@ class StreamingTests {
     }
 
     @Test fun single_record_stream() = runTest {
-        val (c, _) = mockSetup(responseBody = "{\"id\":42,\"title\":\"only\"}")
+        val (c, _) = mockSetup(responseBody = """{"id":42,"title":"only"}""")
         val posts = c.create<StreamApi>().posts().toList()
         assertEquals(1, posts.size)
         assertEquals(42, posts[0].id)
@@ -112,7 +116,7 @@ class StreamingTests {
     }
 
     @Test fun flow_is_lazy() = runTest {
-        val (c, cap) = mockSetup(responseBody = "{\"id\":1,\"title\":\"a\"}")
+        val (c, cap) = mockSetup(responseBody = """{"id":1,"title":"a"}""")
         val flow = c.create<StreamApi>().posts()
         assertEquals("", cap.method, "request should not be sent before collection")
         flow.toList()
@@ -120,7 +124,7 @@ class StreamingTests {
     }
 
     @Test fun flow_collectable_twice() = runTest {
-        val (c, _) = mockSetup(responseBody = "{\"id\":1,\"title\":\"a\"}")
+        val (c, _) = mockSetup(responseBody = """{"id":1,"title":"a"}""")
         val flow = c.create<StreamApi>().posts()
         assertEquals(1, flow.toList().size)
         assertEquals(1, flow.toList().size)

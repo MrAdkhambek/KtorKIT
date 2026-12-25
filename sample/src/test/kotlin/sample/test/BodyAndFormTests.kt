@@ -32,8 +32,7 @@ class BodyTests {
     @Test fun `Serializable Body sets JSON content type`() = runTest {
         val (c, cap) = mockSetup()
         c.create<BodyApi>().objectBody(Post(id = 1, title = "x"))
-        val ct = cap.header("Content-Type")
-        assertTrue(ct?.contains("application/json") == true, "Content-Type=$ct")
+        cap.assertContentTypeContains("application/json")
     }
     @Test fun `List Body is encoded as JSON array`() = runTest {
         val (c, cap) = mockSetup()
@@ -78,25 +77,23 @@ class FormTests {
     @Test fun `simple form fields URL-encoded in body`() = runTest {
         val (c, cap) = mockSetup()
         c.create<FormApi>().simple(n = "ada", age = 207)
-        assertTrue("name=ada" in cap.body, cap.body)
-        assertTrue("age=207" in cap.body, cap.body)
+        cap.assertBodyContains("name=ada", "age=207")
     }
     @Test fun `form sets content-type to form-urlencoded`() = runTest {
         val (c, cap) = mockSetup()
         c.create<FormApi>().simple(n = "x", age = 1)
-        val ct = cap.header("Content-Type")
-        assertTrue(ct?.contains("x-www-form-urlencoded") == true, "Content-Type=$ct")
+        cap.assertContentTypeContains("x-www-form-urlencoded")
     }
     @Test fun `form null field is dropped`() = runTest {
         val (c, cap) = mockSetup()
         c.create<FormApi>().nullableField(n = "ada", nick = null)
-        assertTrue("name=ada" in cap.body)
+        cap.assertBodyContains("name=ada")
         assertFalse("nickname" in cap.body, cap.body)
     }
     @Test fun `form non-null nullable field is sent`() = runTest {
         val (c, cap) = mockSetup()
         c.create<FormApi>().nullableField(n = "ada", nick = "lovelace")
-        assertTrue("nickname=lovelace" in cap.body, cap.body)
+        cap.assertBodyContains("nickname=lovelace")
     }
     @Test fun `form values URL-encoded`() = runTest {
         val (c, cap) = mockSetup()
@@ -109,26 +106,22 @@ class FormTests {
     @Test fun `FieldMap entries become form fields`() = runTest {
         val (c, cap) = mockSetup()
         c.create<FormApi>().fieldMap(mapOf("a" to "1", "b" to 2, "c" to true))
-        assertTrue("a=1" in cap.body, cap.body)
-        assertTrue("b=2" in cap.body, cap.body)
-        assertTrue("c=true" in cap.body, cap.body)
+        cap.assertBodyContains("a=1", "b=2", "c=true")
     }
     @Test fun `FieldMap drops null values`() = runTest {
         val (c, cap) = mockSetup()
         c.create<FormApi>().fieldMap(mapOf("present" to "yes", "absent" to null))
-        assertTrue("present=yes" in cap.body, cap.body)
+        cap.assertBodyContains("present=yes")
         assertFalse("absent" in cap.body, cap.body)
     }
     @Test fun `Field and FieldMap coexist`() = runTest {
         val (c, cap) = mockSetup()
         c.create<FormApi>().fieldAndMap(n = "ada", extra = mapOf("role" to "admin"))
-        assertTrue("name=ada" in cap.body, cap.body)
-        assertTrue("role=admin" in cap.body, cap.body)
+        cap.assertBodyContains("name=ada", "role=admin")
     }
     @Test fun `FieldMap sets form-urlencoded content type`() = runTest {
         val (c, cap) = mockSetup()
         c.create<FormApi>().fieldMap(mapOf("a" to "1"))
-        val ct = cap.header("Content-Type")
-        assertTrue(ct?.contains("x-www-form-urlencoded") == true, "Content-Type=$ct")
+        cap.assertContentTypeContains("x-www-form-urlencoded")
     }
 }

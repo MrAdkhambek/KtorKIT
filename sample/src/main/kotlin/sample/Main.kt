@@ -121,143 +121,151 @@ interface JsonPlaceholderApi {
     suspend fun fetchAbsolute(@Url url: String): JsonPlaceholderPost
 }
 
+/** Runs one demo step under a printed heading, keeping its variables local to the step. */
+private inline fun section(title: String, demo: () -> Unit) {
+    println("--- $title ---")
+    demo()
+    println()
+}
+
 fun main(): Unit = runBlocking {
-    val engine = HttpClient(CIO)
-    val httpbin = KtorClient(baseUrl = "https://httpbin.org/", httpClient = engine).create<HttpBinApi>()
+    val http = HttpClient(CIO)
+    val httpbin = KtorClient(baseUrl = "https://httpbin.org/", httpClient = http).create<HttpBinApi>()
     // JsonPlaceholderApi declares its own baseUrl via @ContributesAPI — pass empty
-    val jp = KtorClient(baseUrl = "", httpClient = engine).create<JsonPlaceholderApi>()
+    val jp = KtorClient(baseUrl = "", httpClient = http).create<JsonPlaceholderApi>()
 
-    println("--- typed GET ---")
-    val typed = httpbin.typedAnything(slug = "typed", q = "world")
-    check(typed.method == "GET")
-    check(typed.args["q"] == "world")
-    println("✓ JSON deserialized into HttpBinResponse")
+    section("typed GET") {
+        val typed = httpbin.typedAnything(slug = "typed", q = "world")
+        check(typed.method == "GET")
+        check(typed.args["q"] == "world")
+        println("✓ JSON deserialized into HttpBinResponse")
+    }
 
-    println()
-    println("--- @PATCH (Body) ---")
-    val patched = httpbin.patchAnything(body = "patch-payload")
-    check(patched.method == "PATCH")
-    check(patched.data == "patch-payload")
-    println("✓ PATCH echoed body")
+    section("@PATCH (Body)") {
+        val patched = httpbin.patchAnything(body = "patch-payload")
+        check(patched.method == "PATCH")
+        check(patched.data == "patch-payload")
+        println("✓ PATCH echoed body")
+    }
 
-    println()
-    println("--- headers + maps ---")
-    val withH = httpbin.withHeaders(
-        token = "secret-123",
-        extra = mapOf("X-Extra" to "x"),
-        params = mapOf("filter" to "active"),
-    )
-    check(withH.headers["X-Token"] == "secret-123")
-    check(withH.headers["X-Static-A"] == "alpha")
-    check(withH.args["filter"] == "active")
-    println("✓ all header/map paths echoed")
+    section("headers + maps") {
+        val withH = httpbin.withHeaders(
+            token = "secret-123",
+            extra = mapOf("X-Extra" to "x"),
+            params = mapOf("filter" to "active"),
+        )
+        check(withH.headers["X-Token"] == "secret-123")
+        check(withH.headers["X-Static-A"] == "alpha")
+        check(withH.args["filter"] == "active")
+        println("✓ all header/map paths echoed")
+    }
 
-    println()
-    println("--- @FormUrlEncoded + @Field ---")
-    val form = httpbin.submitForm(name = "ada", age = 207)
-    println("form=${form.form}")
-    check(form.form["name"] == "ada")
-    check(form.form["age"] == "207")
-    println("✓ form fields URL-encoded and posted")
+    section("@FormUrlEncoded + @Field") {
+        val form = httpbin.submitForm(name = "ada", age = 207)
+        println("form=${form.form}")
+        check(form.form["name"] == "ada")
+        check(form.form["age"] == "207")
+        println("✓ form fields URL-encoded and posted")
+    }
 
-    println()
-    println("--- @Body with a @Serializable type (auto-JSON) ---")
-    val posted = httpbin.postJson(CreateItem(name = "widget", qty = 3))
-    println("echoed data=${posted.data}")
-    check(posted.data == """{"name":"widget","qty":3}""")
-    check(posted.headers["Content-Type"]?.startsWith("application/json") == true)
-    println("✓ object serialized to JSON with application/json content type")
+    section("@Body with a @Serializable type (auto-JSON)") {
+        val posted = httpbin.postJson(CreateItem(name = "widget", qty = 3))
+        println("echoed data=${posted.data}")
+        check(posted.data == """{"name":"widget","qty":3}""")
+        check(posted.headers["Content-Type"]?.startsWith("application/json") == true)
+        println("✓ object serialized to JSON with application/json content type")
+    }
 
-    println()
-    println("--- @FieldMap ---")
-    val mapForm = httpbin.submitFieldMap(mapOf("city" to "Tashkent", "zip" to 100000, "skip" to null))
-    println("form=${mapForm.form}")
-    check(mapForm.form["city"] == "Tashkent")
-    check(mapForm.form["zip"] == "100000")
-    check("skip" !in mapForm.form)
-    println("✓ dynamic form fields sent; nulls dropped")
+    section("@FieldMap") {
+        val mapForm = httpbin.submitFieldMap(mapOf("city" to "Tashkent", "zip" to 100000, "skip" to null))
+        println("form=${mapForm.form}")
+        check(mapForm.form["city"] == "Tashkent")
+        check(mapForm.form["zip"] == "100000")
+        check("skip" !in mapForm.form)
+        println("✓ dynamic form fields sent; nulls dropped")
+    }
 
-    println()
-    println("--- @Multipart + @Part (text + file upload) ---")
-    val uploaded = httpbin.upload(
-        meta = "release-notes",
-        file = "line one\nline two".encodeToByteArray(),
-    )
-    println("form=${uploaded.form} files=${uploaded.files.keys}")
-    check(uploaded.form["meta"] == "release-notes")
-    check(uploaded.files["file"]?.contains("line one") == true)
-    println("✓ text part and named file part both uploaded")
+    section("@Multipart + @Part (text + file upload)") {
+        val uploaded = httpbin.upload(
+            meta = "release-notes",
+            file = "line one\nline two".encodeToByteArray(),
+        )
+        println("form=${uploaded.form} files=${uploaded.files.keys}")
+        check(uploaded.form["meta"] == "release-notes")
+        check(uploaded.files["file"]?.contains("line one") == true)
+        println("✓ text part and named file part both uploaded")
+    }
 
-    println()
-    println("--- Flow<T> streaming (newline-delimited JSON) ---")
-    val streamed = httpbin.streamRecords(n = 5).toList()
-    println("received ${streamed.size} records, ids=${streamed.map { it.id }}")
-    check(streamed.size == 5)
-    check(streamed.map { it.id } == listOf(0, 1, 2, 3, 4))
-    println("✓ response streamed and decoded line by line")
+    section("Flow<T> streaming (newline-delimited JSON)") {
+        val streamed = httpbin.streamRecords(n = 5).toList()
+        println("received ${streamed.size} records, ids=${streamed.map { it.id }}")
+        check(streamed.size == 5)
+        check(streamed.map { it.id } == listOf(0, 1, 2, 3, 4))
+        println("✓ response streamed and decoded line by line")
+    }
 
-    println()
-    println("--- @Path URL-encoding ---")
-    // httpbin echoes the *decoded* URL, so the wire-level percent-encoding is
-    // asserted in the unit tests. What this proves end-to-end is that a value
-    // containing a space and a slash survives the round trip intact.
-    val encoded = httpbin.typedAnything(slug = "a b/c", q = "x")
-    println("url=${encoded.url}")
-    check(encoded.url.substringBefore('?').endsWith("/anything/a b/c"))
-    check(encoded.args["q"] == "x")
-    println("✓ path value round-tripped intact; query still parsed separately")
+    section("@Path URL-encoding") {
+        // httpbin echoes the *decoded* URL, so the wire-level percent-encoding is
+        // asserted in the unit tests. What this proves end-to-end is that a value
+        // containing a space and a slash survives the round trip intact.
+        val encoded = httpbin.typedAnything(slug = "a b/c", q = "x")
+        println("url=${encoded.url}")
+        check(encoded.url.substringBefore('?').endsWith("/anything/a b/c"))
+        check(encoded.args["q"] == "x")
+        println("✓ path value round-tripped intact; query still parsed separately")
+    }
 
-    println()
-    println("--- List<JsonPlaceholderPost> return ---")
-    val posts = jp.listPosts()
-    println("got ${posts.size} posts; first.title=\"${posts.first().title.take(40)}…\"")
-    check(posts.size == 100)
-    check(posts.first().id == 1)
-    println("✓ List<T> deserialized")
+    section("List<JsonPlaceholderPost> return") {
+        val posts = jp.listPosts()
+        println("got ${posts.size} posts; first.title=\"${posts.first().title.take(40)}…\"")
+        check(posts.size == 100)
+        check(posts.first().id == 1)
+        println("✓ List<T> deserialized")
+    }
 
-    println()
-    println("--- single typed return ---")
-    val one = jp.getPost(id = 7)
-    check(one.id == 7)
-    println("✓ single Post#7 fetched: ${one.title.take(40)}…")
+    section("single typed return") {
+        val one = jp.getPost(id = 7)
+        check(one.id == 7)
+        println("✓ single Post#7 fetched: ${one.title.take(40)}…")
+    }
 
-    println()
-    println("--- Response<String> (status code access) ---")
-    val r404: Response<String> = httpbin.statusEndpoint(code = 404)
-    println("status=${r404.status.value} success=${r404.isSuccess}")
-    check(r404.status.value == 404)
-    check(!r404.isSuccess)
-    val r200: Response<String> = httpbin.statusEndpoint(code = 200)
-    check(r200.isSuccess)
-    println("✓ status codes accessible without runtime guesswork")
+    section("Response<String> (status code access)") {
+        val r404: Response<String> = httpbin.statusEndpoint(code = 404)
+        println("status=${r404.status.value} success=${r404.isSuccess}")
+        check(r404.status.value == 404)
+        check(!r404.isSuccess)
+        val r200: Response<String> = httpbin.statusEndpoint(code = 200)
+        check(r200.isSuccess)
+        println("✓ status codes accessible without runtime guesswork")
+    }
 
-    println()
-    println("--- Response<HttpBinResponse> (status + decoded body + headers) ---")
-    val wrapped = httpbin.wrappedTyped(q = "wrapped-test")
-    println("status=${wrapped.status.value}")
-    println("server-header content-type=${wrapped.headers["Content-Type"]}")
-    println("body.method=${wrapped.body.method}")
-    check(wrapped.isSuccess)
-    check(wrapped.body.args["q"] == "wrapped-test")
-    check(wrapped.headers["Content-Type"]?.startsWith("application/json") == true)
-    println("✓ wrapped Response gives status + headers + decoded body together")
+    section("Response<HttpBinResponse> (status + decoded body + headers)") {
+        val wrapped = httpbin.wrappedTyped(q = "wrapped-test")
+        println("status=${wrapped.status.value}")
+        println("server-header content-type=${wrapped.headers["Content-Type"]}")
+        println("body.method=${wrapped.body.method}")
+        check(wrapped.isSuccess)
+        check(wrapped.body.args["q"] == "wrapped-test")
+        check(wrapped.headers["Content-Type"]?.startsWith("application/json") == true)
+        println("✓ wrapped Response gives status + headers + decoded body together")
+    }
 
-    println()
-    println("--- Map<String, String> return ---")
-    val mapResp = httpbin.mapResponse(greeting = "hello-from-ktorkit")
-    println("keys=${mapResp.keys}")
-    check(mapResp["X-Greeting"] == "hello-from-ktorkit")
-    println("✓ Map<K, V> deserialized via MapSerializer + String.serializer()")
+    section("Map<String, String> return") {
+        val mapResp = httpbin.mapResponse(greeting = "hello-from-ktorkit")
+        println("keys=${mapResp.keys}")
+        check(mapResp["X-Greeting"] == "hello-from-ktorkit")
+        println("✓ Map<K, V> deserialized via MapSerializer + String.serializer()")
+    }
 
-    println()
-    println("--- @ContributesAPI(baseUrl = ...) — JsonPlaceholderApi has no client baseUrl ---")
-    val first = jp.listPosts().first()
-    check(first.id == 1)
-    println("✓ Per-API baseUrl from annotation works (KtorClient.baseUrl = \"\")")
+    section("@ContributesAPI(baseUrl = ...) — JsonPlaceholderApi has no client baseUrl") {
+        val first = jp.listPosts().first()
+        check(first.id == 1)
+        println("✓ Per-API baseUrl from annotation works (KtorClient.baseUrl = \"\")")
+    }
 
-    println()
-    println("--- @Url absolute URL parameter ---")
-    val absolute = jp.fetchAbsolute(url = "https://jsonplaceholder.typicode.com/posts/42")
-    check(absolute.id == 42)
-    println("✓ @Url overrides path/baseUrl entirely: post #${absolute.id}")
+    section("@Url absolute URL parameter") {
+        val absolute = jp.fetchAbsolute(url = "https://jsonplaceholder.typicode.com/posts/42")
+        check(absolute.id == 42)
+        println("✓ @Url overrides path/baseUrl entirely: post #${absolute.id}")
+    }
 }

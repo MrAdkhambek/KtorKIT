@@ -1,12 +1,9 @@
 package sample.test
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
-import io.ktor.utils.io.ByteReadChannel
 import com.adkhambek.ktor.kit.KtorClient
 import com.adkhambek.ktor.kit.create
 import kotlinx.coroutines.async
@@ -23,27 +20,14 @@ import kotlin.test.assertTrue
 private class TransportFailure(message: String) : RuntimeException(message)
 
 /** A client whose engine always fails, for exercising transport-level errors. */
-private fun failingClient(): KtorClient {
-    val http = HttpClient(MockEngine) {
-        engine { addHandler { throw TransportFailure("connection reset") } }
-    }
-    return KtorClient(baseUrl = "https://example.test/", httpClient = http)
-}
+private fun failingClient(): KtorClient = mockKtorClient { throw TransportFailure("connection reset") }
 
 /** A client that echoes the `q` query parameter back as the response body. */
-private fun echoingClient(): KtorClient {
-    val http = HttpClient(MockEngine) {
-        engine {
-            addHandler { request ->
-                respond(
-                    content = ByteReadChannel(request.url.parameters["q"].orEmpty()),
-                    status = HttpStatusCode.OK,
-                    headers = headersOf(HttpHeaders.ContentType, "text/plain"),
-                )
-            }
-        }
-    }
-    return KtorClient(baseUrl = "https://example.test/", httpClient = http)
+private fun echoingClient(): KtorClient = mockKtorClient { request ->
+    respond(
+        content = request.url.parameters["q"].orEmpty(),
+        headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+    )
 }
 
 class MalformedResponseTests {
@@ -53,7 +37,7 @@ class MalformedResponseTests {
     }
 
     @Test fun wrong_shape_throws() = runTest {
-        val (c, _) = mockSetup(responseBody = "{\"unexpected\":true}")
+        val (c, _) = mockSetup(responseBody = """{"unexpected":true}""")
         assertFailsWith<SerializationException> { c.create<ReturnApi>().typed() }
     }
 
@@ -63,12 +47,12 @@ class MalformedResponseTests {
     }
 
     @Test fun object_where_list_expected_throws() = runTest {
-        val (c, _) = mockSetup(responseBody = "{\"id\":1,\"title\":\"a\"}")
+        val (c, _) = mockSetup(responseBody = """{"id":1,"title":"a"}""")
         assertFailsWith<SerializationException> { c.create<ReturnApi>().list() }
     }
 
     @Test fun unknown_keys_ignored() = runTest {
-        val (c, _) = mockSetup(responseBody = "{\"id\":1,\"title\":\"a\",\"extra\":\"ignored\"}")
+        val (c, _) = mockSetup(responseBody = """{"id":1,"title":"a","extra":"ignored"}""")
         assertEquals(1, c.create<ReturnApi>().typed().id)
     }
 
@@ -120,7 +104,7 @@ class TransportErrorTests {
         // Documents current behaviour: non-2xx bodies are decoded like any other.
         // Use Response<T> when you need to branch on the status code instead.
         val (c, _) = mockSetup(
-            responseBody = "{\"error\":\"not found\"}",
+            responseBody = """{"error":"not found"}""",
             statusCode = HttpStatusCode.NotFound,
         )
         assertFailsWith<SerializationException> { c.create<ReturnApi>().typed() }

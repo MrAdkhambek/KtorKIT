@@ -5,7 +5,6 @@ import org.gradle.api.provider.Provider
 import org.jetbrains.kotlin.gradle.dsl.KotlinProjectExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinBasePlugin
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
-import org.jetbrains.kotlin.gradle.plugin.KotlinSourceSet
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilerPluginSupportPlugin
 import org.jetbrains.kotlin.gradle.plugin.SubpluginArtifact
 import org.jetbrains.kotlin.gradle.plugin.SubpluginOption
@@ -24,7 +23,7 @@ class KtorKitGradlePlugin : KotlinCompilerPluginSupportPlugin {
     override fun apply(target: Project) {
         target.plugins.withType(KotlinBasePlugin::class.java).configureEach {
             val kotlin = target.extensions.getByType(KotlinProjectExtension::class.java)
-            val mainSourceSet: KotlinSourceSet =
+            val mainSourceSet =
                 kotlin.sourceSets.findByName("commonMain") ?: kotlin.sourceSets.getByName("main")
             mainSourceSet.dependencies {
                 implementation("$KTORKIT_GROUP:runtime:$KTORKIT_VERSION")

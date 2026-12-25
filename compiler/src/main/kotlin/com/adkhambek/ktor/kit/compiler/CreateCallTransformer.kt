@@ -36,7 +36,7 @@ class CreateCallTransformer(
 
         val implClass = targetClass.declarations
             .filterIsInstance<IrClass>()
-            .firstOrNull { it.name.asString() == "Impl" }
+            .firstOrNull { it.name == KtorKitNames.IMPL_NAME }
             ?: error("@ContributesAPI ${targetClass.kotlinFqName} must declare a nested class named 'Impl'")
 
         val implCtor = implClass.primaryConstructor

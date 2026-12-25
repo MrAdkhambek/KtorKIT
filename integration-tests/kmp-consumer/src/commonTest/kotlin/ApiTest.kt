@@ -4,9 +4,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
-import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,8 +16,7 @@ class ApiTest {
             engine {
                 addHandler {
                     respond(
-                        content = ByteReadChannel("""{"id":7,"title":"kmp"}"""),
-                        status = HttpStatusCode.OK,
+                        content = """{"id":7,"title":"kmp"}""",
                         headers = headersOf(HttpHeaders.ContentType, "application/json"),
                     )
                 }

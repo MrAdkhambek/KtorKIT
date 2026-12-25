@@ -1,12 +1,9 @@
 package sample.test
 
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
-import io.ktor.utils.io.ByteReadChannel
 import com.adkhambek.ktor.kit.KtorClient
 import com.adkhambek.ktor.kit.create
 import kotlinx.coroutines.async
@@ -22,27 +19,14 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /** A client whose engine always fails, for exercising transport-level errors. */
-private fun failingClient(error: Throwable): KtorClient {
-    val http = HttpClient(MockEngine) {
-        engine { addHandler { throw error } }
-    }
-    return KtorClient(baseUrl = "https://example.test/", httpClient = http)
-}
+private fun failingClient(error: Throwable): KtorClient = mockKtorClient { throw error }
 
 /** A client that echoes the `q` query parameter back as the response body. */
-private fun echoingClient(): KtorClient {
-    val http = HttpClient(MockEngine) {
-        engine {
-            addHandler { request ->
-                respond(
-                    content = ByteReadChannel(request.url.parameters["q"].orEmpty()),
-                    status = HttpStatusCode.OK,
-                    headers = headersOf(HttpHeaders.ContentType, "text/plain"),
-                )
-            }
-        }
-    }
-    return KtorClient(baseUrl = "https://example.test/", httpClient = http)
+private fun echoingClient(): KtorClient = mockKtorClient { request ->
+    respond(
+        content = request.url.parameters["q"].orEmpty(),
+        headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+    )
 }
 
 class MalformedResponseTests {
