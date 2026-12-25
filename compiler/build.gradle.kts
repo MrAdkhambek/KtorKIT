@@ -12,8 +12,9 @@ kotlin {
             // We intentionally inspect only user-written declarations (e.g. to detect a
             // hand-rolled Impl), which is exactly what direct access provides.
             "-opt-in=org.jetbrains.kotlin.fir.declarations.DirectDeclarationsAccess",
-            // FIR checkers declare `check` with context parameters as of Kotlin 2.2.
-            "-Xcontext-parameters",
+            // The IR phase reports errors with a source location, which needs the message
+            // collector itself; CompilerConfiguration.report has no location parameter.
+            "-opt-in=org.jetbrains.kotlin.config.MessageCollectorAccess",
         )
     }
 }

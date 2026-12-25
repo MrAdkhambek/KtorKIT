@@ -8,7 +8,7 @@ import org.jetbrains.kotlin.fir.analysis.checkers.MppCheckerKind
 import org.jetbrains.kotlin.fir.analysis.checkers.context.CheckerContext
 import org.jetbrains.kotlin.fir.analysis.checkers.declaration.DeclarationCheckers
 import org.jetbrains.kotlin.fir.analysis.checkers.declaration.FirRegularClassChecker
-import org.jetbrains.kotlin.fir.analysis.checkers.declaration.FirSimpleFunctionChecker
+import org.jetbrains.kotlin.fir.analysis.checkers.declaration.FirNamedFunctionChecker
 import org.jetbrains.kotlin.fir.declarations.FirNamedFunction
 import org.jetbrains.kotlin.fir.declarations.FirRegularClass
 import org.jetbrains.kotlin.fir.expressions.FirAnnotation
@@ -21,7 +21,7 @@ import org.jetbrains.kotlin.name.ClassId
 
 object KtorKitDeclarationCheckers : DeclarationCheckers() {
     override val regularClassCheckers: Set<FirRegularClassChecker> = setOf(ContributesApiOnInterfaceChecker)
-    override val simpleFunctionCheckers: Set<FirSimpleFunctionChecker> =
+    override val namedFunctionCheckers: Set<FirNamedFunctionChecker> =
         setOf(HttpVerbChecker, PathPlaceholderChecker, FormEncodingChecker, ParameterBindingChecker)
 }
 
@@ -54,7 +54,7 @@ private fun parentIsContributesApi(context: CheckerContext): Boolean {
     return parent.hasAnnotation(KtorKitNames.CONTRIBUTES_API_ID) && parent.classKind == ClassKind.INTERFACE
 }
 
-object HttpVerbChecker : FirSimpleFunctionChecker(MppCheckerKind.Common) {
+object HttpVerbChecker : FirNamedFunctionChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(declaration: FirNamedFunction) {
         if (!parentIsContributesApi(context)) return
@@ -68,7 +68,7 @@ object HttpVerbChecker : FirSimpleFunctionChecker(MppCheckerKind.Common) {
     }
 }
 
-object PathPlaceholderChecker : FirSimpleFunctionChecker(MppCheckerKind.Common) {
+object PathPlaceholderChecker : FirNamedFunctionChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(declaration: FirNamedFunction) {
         if (!parentIsContributesApi(context)) return
@@ -101,7 +101,7 @@ object PathPlaceholderChecker : FirSimpleFunctionChecker(MppCheckerKind.Common) 
     }
 }
 
-object FormEncodingChecker : FirSimpleFunctionChecker(MppCheckerKind.Common) {
+object FormEncodingChecker : FirNamedFunctionChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(declaration: FirNamedFunction) {
         if (!parentIsContributesApi(context)) return
@@ -134,7 +134,7 @@ object FormEncodingChecker : FirSimpleFunctionChecker(MppCheckerKind.Common) {
  * carrying no annotation is silently never sent, and one carrying two is resolved by an
  * arbitrary internal precedence.
  */
-object ParameterBindingChecker : FirSimpleFunctionChecker(MppCheckerKind.Common) {
+object ParameterBindingChecker : FirNamedFunctionChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(declaration: FirNamedFunction) {
         if (!parentIsContributesApi(context)) return

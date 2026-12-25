@@ -6,7 +6,7 @@ plugins {
 kotlin {
     jvmToolchain(21)
     jvm()
-    js(IR) {
+    js {
         nodejs()
     }
 
@@ -14,7 +14,6 @@ kotlin {
     iosX64()
     iosArm64()
     iosSimulatorArm64()
-    macosX64()
     macosArm64()
     watchosArm64()
     watchosSimulatorArm64()

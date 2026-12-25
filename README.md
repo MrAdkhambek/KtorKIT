@@ -34,7 +34,7 @@ plugins {
 ## Features
 
 - Compile-time implementation generation via K2 FIR + IR
-- Kotlin Multiplatform: JVM, JS, and 12 Kotlin/Native targets
+- Kotlin Multiplatform: JVM, JS, and 10 Kotlin/Native targets
 - All HTTP verbs: `@GET`, `@POST`, `@PUT`, `@DELETE`, `@PATCH`, `@HEAD`, `@OPTIONS`
 - Path parameters with `@Path` (percent-encoded automatically)
 - Query parameters with `@Query` and `@QueryMap`
@@ -54,9 +54,9 @@ plugins {
 | Component                      | Version            |
 |--------------------------------|--------------------|
 | **KtorKIT**                    | latest — see badge |
-| **Kotlin**                     | `2.4.10`           |
-| **Ktor**                       | `3.5.1`            |
-| **kotlinx-serialization-json** | `1.11.0`           |
+| **Kotlin**                     | `2.5.0`            |
+| **Ktor**                       | `3.6.3`            |
+| **kotlinx-serialization-json** | `1.13.0`           |
 | **kotlinx-coroutines**         | `1.11.0`           |
 | **Gradle**                     | `9.6.1`            |
 | **JVM Toolchain**              | `21`               |
@@ -73,12 +73,14 @@ KtorKIT must be built against the same Kotlin version your project compiles with
 
 ## Supported Platforms
 
-| Tier  | Targets                                                                                                                                         |
-|-------|-------------------------------------------------------------------------------------------------------------------------------------------------|
-| JVM   | `jvm`                                                                                                                                           |
-| JS    | `js(IR)` — Node.js                                                                                                                              |
-| Apple | `iosX64`, `iosArm64`, `iosSimulatorArm64`, `macosX64`, `macosArm64`, `watchosArm64`, `watchosSimulatorArm64`, `tvosArm64`, `tvosSimulatorArm64` |
-| Other | `linuxX64`, `mingwX64`                                                                                                                          |
+| Tier  | Targets                                                                                                                             |
+|-------|-------------------------------------------------------------------------------------------------------------------------------------|
+| JVM   | `jvm`                                                                                                                               |
+| JS    | `js` — Node.js                                                                                                                      |
+| Apple | `iosX64`, `iosArm64`, `iosSimulatorArm64`, `macosArm64`, `watchosArm64`, `watchosSimulatorArm64`, `tvosArm64`, `tvosSimulatorArm64` |
+| Other | `linuxX64`, `mingwX64`                                                                                                              |
+
+`macosX64` is no longer published: Kotlin 2.5 removed compilation for that target.
 
 ## Project Structure
 
@@ -121,13 +123,13 @@ target.
 ```kotlin
 // build.gradle.kts
 plugins {
-    kotlin("jvm") version "2.4.10"
-    kotlin("plugin.serialization") version "2.4.10"
+    kotlin("jvm") version "2.5.0"
+    kotlin("plugin.serialization") version "2.5.0"
     id("com.adkhambek.ktor.kit") version "<latest-version>"
 }
 
 dependencies {
-    implementation("io.ktor:ktor-client-cio:3.5.1")   // any JVM engine
+    implementation("io.ktor:ktor-client-cio:3.6.3")   // any JVM engine
 }
 ```
 
@@ -139,8 +141,8 @@ resolves its own variant. Engines are per-platform:
 ```kotlin
 // build.gradle.kts
 plugins {
-    kotlin("multiplatform") version "2.4.10"
-    kotlin("plugin.serialization") version "2.4.10"
+    kotlin("multiplatform") version "2.5.0"
+    kotlin("plugin.serialization") version "2.5.0"
     id("com.adkhambek.ktor.kit") version "<latest-version>"
 }
 
@@ -152,9 +154,9 @@ kotlin {
 
     sourceSets {
         // No KtorKIT dependency here — the plugin adds it to commonMain.
-        androidMain.dependencies { implementation("io.ktor:ktor-client-okhttp:3.5.1") }
-        jvmMain.dependencies    { implementation("io.ktor:ktor-client-cio:3.5.1") }
-        iosMain.dependencies    { implementation("io.ktor:ktor-client-darwin:3.5.1") }
+        androidMain.dependencies { implementation("io.ktor:ktor-client-okhttp:3.6.3") }
+        jvmMain.dependencies    { implementation("io.ktor:ktor-client-cio:3.6.3") }
+        iosMain.dependencies    { implementation("io.ktor:ktor-client-darwin:3.6.3") }
     }
 }
 ```
@@ -175,8 +177,8 @@ Engines by platform:
 ```toml
 # gradle/libs.versions.toml
 [versions]
-kotlin = "2.4.10"
-ktor = "3.5.1"
+kotlin = "2.5.0"
+ktor = "3.6.3"
 ktorkit = "<latest-version>"
 
 [libraries]
@@ -226,9 +228,21 @@ dependencyResolutionManagement {
 ### Kotlin version
 
 > [!IMPORTANT]
-> Your Kotlin version must match the one KtorKIT was built against — **2.4.10**. Compiler
+> Your Kotlin version must match the one KtorKIT was built against — **2.5.0**. Compiler
 > plugins bind to compiler internals that change between releases, so a mismatch fails the
 > build rather than degrading gracefully. See [Versions](#versions).
+
+### ProGuard and R8
+
+No rules are needed. `create<T>()` becomes a direct constructor call at compile time and
+the generated code references the runtime and your serializers directly, so nothing is
+looked up by name and the annotations are never read at run time. KtorKIT and the
+interfaces that use it can be shrunk, optimised and obfuscated freely.
+
+The JVM runtime jar still ships `META-INF/proguard/ktorkit.pro` (R8 and the Android Gradle
+Plugin pick it up automatically), so that a rule can be delivered there if one is ever
+required. Your `@Serializable` classes are covered by the rules `kotlinx.serialization`
+ships.
 
 ## Quick Start
 
@@ -725,7 +739,7 @@ Run tests:
 
 ## Requirements
 
-- Kotlin 2.4.10 (K2) — must match exactly; see [Versions](#versions)
+- Kotlin 2.5.0 (K2) — must match exactly; see [Versions](#versions)
 - JDK 21+
 - Gradle 9.6.1+ (wrapper included)
 
@@ -751,6 +765,11 @@ a repository, one `kotlin("jvm")` and one `kotlin("multiplatform")`:
 (cd integration-tests/jvm-consumer && ../../gradlew build)
 (cd integration-tests/kmp-consumer && ../../gradlew build)
 ```
+
+The JVM consumer also runs a ProGuard smoke test (`proguardSmokeTest`, part of its
+`build`): it shrinks and obfuscates a small program together with its whole classpath,
+keeping only the entry point and applying the rules each library ships, then runs the
+result. That is what backs the "no rules needed" claim above.
 
 The diagnostic tests are worth a note: they run the *real* compiler in-process via
 `kotlin-compile-testing`, feeding it a source snippet and asserting on the exit code and the

@@ -10,7 +10,7 @@ jobs:
   publish:
     # macOS, not ubuntu: the runtime publishes Apple targets (iOS/macOS/watchOS/tvOS),
     # whose klibs can only be produced on a Mac host. A macOS runner also cross-compiles
-    # the linuxX64 and mingwX64 targets, so one job publishes all 14.
+    # the linuxX64 and mingwX64 targets, so one job publishes every target.
     runs-on: macos-latest
     env:
       ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}

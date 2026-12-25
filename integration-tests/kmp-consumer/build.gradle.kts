@@ -10,7 +10,7 @@ plugins {
 kotlin {
     jvmToolchain(21)
     jvm()
-    js(IR) { nodejs() }
+    js { nodejs() }
 
     sourceSets {
         // Note: no explicit KtorKIT runtime dependency. The Gradle plugin is responsible

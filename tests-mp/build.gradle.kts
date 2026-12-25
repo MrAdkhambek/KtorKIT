@@ -10,7 +10,7 @@ kotlin {
     jvm {
         testRuns["test"].executionTask.configure { useJUnitPlatform() }
     }
-    js(IR) {
+    js {
         nodejs {
             testTask {
                 useMocha()
