@@ -1,6 +1,9 @@
 plugins {
-    kotlin("multiplatform") version "2.4.10"
-    kotlin("plugin.serialization") version "2.4.10"
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.kotlin.serialization)
+    // Unlike the README's `id("com.adkhambek.ktor.kit") version "<latest-version>"`, the
+    // version is deliberately omitted: settings.gradle.kts supplies it from the root
+    // build's VERSION_NAME. A real build needs the explicit version.
     id("com.adkhambek.ktor.kit")
 }
 
@@ -14,8 +17,8 @@ kotlin {
         // for adding it to commonMain — that is precisely what this build verifies.
         commonTest.dependencies {
             implementation(kotlin("test"))
-            implementation("io.ktor:ktor-client-mock:3.5.1")
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+            implementation(libs.ktor.client.mock)
+            implementation(libs.kotlinx.coroutines.test)
         }
     }
 }
